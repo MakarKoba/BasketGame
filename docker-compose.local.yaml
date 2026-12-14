@@ -1,0 +1,194 @@
+name: basketgame-local
+
+networks:
+  basketgame-net:
+    driver: bridge
+    name: basketgame-network
+
+volumes:
+  admin_data:
+  competitions_data:
+  redis_data:
+#  users_data:
+
+
+services:
+  db_admin:
+    image: 'postgres:16-alpine'
+    env_file:
+      - './services/admin/.env'
+    networks:
+      - basketgame-net
+    ports:
+      - '5436:5432'
+    volumes:
+      - 'admin_data:/var/lib/postgresql/data'
+    restart: always
+    healthcheck:
+      test: [ 'CMD-SHELL', 'pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB' ]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+      start_period: 2s
+
+#  db_users:
+#    container_name: db_users
+#    image: 'postgres:16-alpine'
+#    env_file:
+#      - './services/userapi/.env'
+#    networks:
+#      - basketgame-net
+#    ports:
+#      - '5437:5432'
+#    volumes:
+#      - 'users_data:/var/lib/postgresql/data'
+#    restart: always
+#    healthcheck:
+#      test: ['CMD-SHELL', 'pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB']
+#      interval: 3s
+#      timeout: 3s
+#      retries: 5
+#      start_period: 2s
+
+  db_competitions:
+    image: 'postgres:16-alpine'
+    env_file:
+      - './services/competition/.env'
+    networks:
+      - basketgame-net
+    ports:
+      - '5438:5432'
+    volumes:
+      - 'competitions_data:/var/lib/postgresql/data'
+    restart: always
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB']
+      interval: 3s
+      timeout: 3s
+      retries: 5
+      start_period: 2s
+
+  redis:
+    image: 'redis:7-alpine'
+    networks:
+      - basketgame-net
+    ports:
+      - '6379:6379'
+    volumes:
+      - 'redis_data:/data'
+    restart: always
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
+  admin:
+    build:
+      context: ./services
+      dockerfile: admin/Dockerfile
+    image: 'admin:local'
+    env_file:
+      - './services/admin/.env'
+    networks:
+      - basketgame-net
+    ports:
+      - '8082:8000'
+    restart: always
+    depends_on:
+      redis:
+        condition: service_healthy
+      db_admin:
+        condition: service_healthy
+      db_competitions:
+        condition: service_healthy
+
+#  userapi:
+#    container_name: userapi
+#    build:
+#      context: ./services/userapi
+#      dockerfile: Dockerfile
+#      target: development
+#    image: 'userapi:local'
+#    env_file:
+#      - './services/userapi/.env'
+#    networks:
+#      - basketgame-net
+#    ports:
+#      - '8080:8000'
+#    restart: always
+#    depends_on:
+#      db_users:
+#        condition: service_healthy
+
+#  bot:
+#    container_name: bot
+#    build:
+#      context: ./services/bot
+#      dockerfile: Dockerfile
+#      target: development
+#    image: 'bot:local'
+#    env_file:
+#      - './services/bot/.env'
+#    networks:
+#      - basketgame-net
+#    restart: always
+#    depends_on:
+#      redis:
+#        condition: service_healthy
+#      userapi:
+#        condition: service_started
+
+  celery_competition:
+    build:
+      context: ./services/competition
+      dockerfile: Dockerfile
+      target: development
+    image: 'competition:local'
+    env_file:
+      - './services/competition/.env'
+    networks:
+      - basketgame-net
+    restart: always
+    command: uv run celery -A src.celery.celery.celery_app worker -l INFO
+    depends_on:
+      redis:
+        condition: service_healthy
+      db_competitions:
+        condition: service_healthy
+
+  competition:
+    build:
+      context: ./services
+      dockerfile: competition/Dockerfile
+    image: 'competition:local'
+    env_file:
+      - './services/competition/.env'
+    networks:
+      - basketgame-net
+    ports:
+      - '8081:8000'
+    restart: always
+    depends_on:
+      redis:
+        condition: service_healthy
+      celery_competition:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./services/web
+      dockerfile: Dockerfile.dev
+    image: 'web:local'
+    networks:
+      - basketgame-net
+    ports:
+      - '5173:5173'
+    environment:
+      - VITE_API_URL=http://localhost:8081/api
+    restart: always
+    depends_on:
+      competition:
+        condition: service_started

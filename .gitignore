@@ -1,0 +1,13 @@
+deploy/.env
+
+/services
+/deploy/
+.idea/
+
+generate_secrets.py
+
+Makefile
+
+requests/
+
+*.http

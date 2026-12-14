@@ -1,0 +1,86 @@
+name: basketgame
+
+networks:
+  basketgame-net:
+    driver: bridge
+    name: basketgame-network
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+      com.docker.network.bridge.enable_ip_masquerade: "true"
+
+volumes:
+  users_data:
+  redis_data:
+
+services:
+  db_users:
+    container_name: db_users
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    networks:
+      - basketgame-net
+    volumes:
+      - users_data:/var/lib/postgresql/data
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  redis:
+    container_name: redis
+    image: redis:7-alpine
+    networks:
+      - basketgame-net
+    volumes:
+      - redis_data:/data
+    restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
+  bot:
+    container_name: bot
+    # Тег образа подставляется динамически (stage или production)
+    image: ${DOCKERHUB_USERNAME}/basketgame-bot:${TAG}
+    environment:
+      - BOT_TOKEN=${BOT_TOKEN}
+      - SECRET_TOKEN_WEBHOOK=${SECRET_TOKEN_WEBHOOK}
+      - DOMAIN_NAME=${DOMAIN_NAME}
+      - BOT_MODE=${BOT_MODE}
+      - POSTGRES_HOST=db_users
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - PROXY_HOST=${PROXY_HOST}
+      - PROXY_PORT=${PROXY_PORT}
+      - PROXY_USER=${PROXY_USER}
+      - PROXY_PASSWORD=${PROXY_PASSWORD}
+    networks:
+      - basketgame-net
+    ports:
+      - "${BOT_PORT}:8080"
+    depends_on:
+      db_users:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+#    healthcheck:
+#      test: [ "CMD-SHELL", "pgrep -f 'python -m src.main' > /dev/null || exit 1" ]
+#      interval: 5s
+#      timeout: 3s
+#      retries: 3
+#      start_period: 5s
+  
